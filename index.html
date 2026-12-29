@@ -21,9 +21,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #17102A; col
 .fill img { position: absolute; right: -24px; top: -15px; width: 48px; height: 48px; }
 #what { min-height: 1.5em; }
 .buttons { display: none; flex-wrap: wrap; gap: 14px; justify-content: center; }
-.buttons button { font: 26px Lilita, sans-serif; color: #17102A; background: #FFC53D; border: 5px solid #17102A; border-radius: 16px; padding: 10px 26px; cursor: pointer; }
-.buttons button + button { background: #FFF6E0; }
-.buttons button:hover { filter: brightness(1.08); }
+.buttons button, .buttons a { font: 26px Lilita, sans-serif; color: #17102A; background: #FFC53D; border: 5px solid #17102A; border-radius: 16px; padding: 10px 26px; cursor: pointer; }
+.buttons button + button, .buttons a + button { background: #FFF6E0; }
+.buttons a { text-decoration: none; }
+.buttons button:hover, .buttons a:hover { filter: brightness(1.08); }
 .buttons button:focus-visible { outline: 4px solid #38C6F4; outline-offset: 3px; }
 .ready .buttons { display: flex; }
 .ready .loading { display: none; }
@@ -47,8 +48,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #17102A; col
 </main>
 <script>
 "use strict";
-const files = [{key:"loader",mime:"text/javascript",pieces:1,packed:7670,size:20541},{key:"framework",mime:"text/javascript",pieces:1,packed:80307,size:346226},{key:"code",mime:"application/wasm",pieces:2,packed:10255832,size:31504396},{key:"data",mime:"application/octet-stream",pieces:18,packed:163489436,size:199569364}];
+const files = [{key:"loader",mime:"text/javascript",pieces:1,packed:7670,size:20541},{key:"framework",mime:"text/javascript",pieces:1,packed:80307,size:346226},{key:"code",mime:"application/wasm",pieces:2,packed:10252028,size:31502996},{key:"data",mime:"application/octet-stream",pieces:18,packed:163489796,size:199570096}];
 const $ = id => document.getElementById(id), canvas = $("unity-canvas"), page = document.documentElement;
+const stamp = "202612291101"; // new with every export, so a browser never mixes in pieces it kept from an older one
 let unity = null, playing = false, last = null, read = 0;
 const all = files.reduce((n, f) => n + f.packed, 0);
 const show = (part, text) => { $("fill").style.width = Math.round(part * 100) + "%"; if (text) $("what").textContent = text; };
@@ -57,7 +59,7 @@ window.fpPart = text => { last = text; };
 
 function piece(name) {
   return new Promise((done, broken) => {
-    const s = document.createElement("script"); s.src = "game/" + name;
+    const s = document.createElement("script"); s.src = "game/" + name + "?v=" + stamp;
     s.onload = () => { const t = last; last = null; s.remove(); t ? done(t) : broken(new Error(name + " is empty")); };
     s.onerror = () => broken(new Error("Part of the game is missing (" + name + "). Keep the folder \"game\" next to index.html, and unpack the zip first."));
     document.head.append(s);
@@ -71,7 +73,7 @@ async function file(f) {
   const bits = [];
   for (let i = 0; i < f.pieces; i++) { const b = bytes(await piece(f.key + String(i).padStart(2, "0") + ".js")); bits.push(new Blob([b])); read += b.length; show(read / all * .6, "Loading, " + Math.round(read / 1048576) + " of " + Math.round(all / 1048576) + " MB"); }
   const open = await new Response(new Blob(bits).stream().pipeThrough(new DecompressionStream("gzip"))).blob();
-  if (open.size !== f.size) throw new Error("The file \"" + f.key + "\" is damaged. Copy the game again.");
+  if (open.size !== f.size) throw new Error("The file \"" + f.key + "\" does not belong to this version. Reload with Ctrl+F5. If that does not help, upload index.html and the whole folder game together.");
   return URL.createObjectURL(new Blob([open], { type: f.mime }));
 }
 async function start() {
@@ -82,7 +84,7 @@ async function start() {
   await new Promise((done, broken) => { const s = document.createElement("script"); s.src = url.loader; s.onload = done; s.onerror = () => broken(new Error("The game could not be started")); document.head.append(s); });
   unity = await createUnityInstance(canvas, { dataUrl: url.data, frameworkUrl: url.framework, codeUrl: url.code, streamingAssetsUrl: "StreamingAssets", companyName: "Fruit Piece Team", productName: "Fruit Piece", productVersion: "0.1.0", autoSyncPersistentDataPath: true,
     showBanner: (text, kind) => { console[kind === "error" ? "error" : "warn"](text); if (kind === "error" && !playing) fail(text); } }, p => show(.62 + p * .38, "Setting sail"));
-  window.fpUnity = unity; Object.values(url).forEach(u => URL.revokeObjectURL(u)); $("panel").classList.add("ready"); $("full").focus();
+  window.fpUnity = unity; Object.values(url).forEach(u => URL.revokeObjectURL(u)); $("panel").classList.add("ready"); if ($("full")) $("full").focus();
 }
 const tell = what => { if (unity && playing) unity.SendMessage("WebPage", what); };
 
@@ -95,7 +97,13 @@ document.addEventListener("pointerlockchange", () => { if (!document.pointerLock
 document.addEventListener("visibilitychange", () => { if (document.hidden) tell("Leaving"); });
 window.addEventListener("beforeunload", e => { if (!playing) return; tell("Leaving"); e.preventDefault(); e.returnValue = ""; });
 canvas.addEventListener("contextmenu", e => e.preventDefault());
-start().catch(e => { console.error(e); fail(e.message || String(e)); });
+const begin = () => start().then(() => true, e => { console.error(e); fail(e.message || String(e)); return false; });
+// Inside another site the browser may refuse to hold the mouse, and nothing in here can change that. A tab of its own always works.
+if (window.self !== window.top) {
+  const a = document.createElement("a"); a.href = location.href; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Play in a new tab"; a.id = "tab"; $("full").replaceWith(a);
+  $("panel").querySelector(".small").textContent = "A new tab is best: this site may not let the game hold your mouse.";
+  $("panel").classList.add("ready"); $("window").onclick = async () => { $("panel").classList.remove("ready"); if (await begin()) play(false); };
+} else begin();
 </script>
 <noscript>This game needs JavaScript.</noscript>
 </body>
